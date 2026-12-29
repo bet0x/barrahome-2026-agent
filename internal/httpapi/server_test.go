@@ -485,3 +485,33 @@ func TestPagePath(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamStopsWhenDailyBudgetSpent(t *testing.T) {
+	d := newTestDeps(t, 1, 10)
+	d.Model = &stubModel{reply: "ok", usage: &moonshot.Usage{PromptTokens: 900, CompletionTokens: 200, TotalTokens: 1100}}
+	d.Budget = limits.NewDailyBudget(1000)
+	h := NewServer(d)
+
+	rec := post(t, h, "https://barrahome.org", `{"session_id":"budget-test-1","message":"hola"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("first turn: status %d, want 200", rec.Code)
+	}
+
+	// The first turn spent 1100 of 1000 tokens. The second is refused before
+	// the per-IP quota (1 per hour here) is touched: a refusal that also
+	// spent the hourly slot would answer 429 instead of 503.
+	rec = post(t, h, "https://barrahome.org", `{"session_id":"budget-test-2","message":"hola"}`)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("spent budget: status %d, want 503", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "tomorrow") {
+		t.Errorf("refusal should tell the visitor when to come back, got %q", rec.Body.String())
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
+	hz := httptest.NewRecorder()
+	h.ServeHTTP(hz, req)
+	if !strings.Contains(hz.Body.String(), `"used_tokens":1100`) || !strings.Contains(hz.Body.String(), `"limit_tokens":1000`) {
+		t.Errorf("/healthz should report the budget, got %s", hz.Body.String())
+	}
+}

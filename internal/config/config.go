@@ -31,6 +31,9 @@ type Config struct {
 	SessionTTL      time.Duration
 	PerIPPerHour    int
 	MaxConcurrent   int
+	// DailyTokenBudget caps the tokens spent upstream per UTC day across all
+	// visitors. Once spent, the agent refuses new turns until the next day.
+	DailyTokenBudget int
 	// ShutdownTimeout bounds how long serve's HTTP shutdown waits for
 	// in-flight streams to drain. supervise() derives the worker's kill
 	// grace from this value, so raising it does not need a second, unrelated
@@ -66,13 +69,16 @@ func Load() (*Config, error) {
 		Model:           env("MOONSHOT_MODEL", "kimi-k3.2-flash"),
 		AllowedOrigins: strings.Split(env("BARRAHOME_ALLOWED_ORIGINS",
 			"https://barrahome.org,https://www.barrahome.org"), ","),
-		MaxTurns:        envInt("BARRAHOME_MAX_TURNS", 20),
-		MaxTokens:       envInt("BARRAHOME_MAX_TOKENS", 1024),
-		MaxToolRounds:   envInt("BARRAHOME_MAX_TOOL_ROUNDS", 3),
-		SessionTTL:      time.Duration(envInt("BARRAHOME_SESSION_TTL_MIN", 30)) * time.Minute,
-		PerIPPerHour:    envInt("BARRAHOME_PER_IP_PER_HOUR", 20),
-		MaxConcurrent:   envInt("BARRAHOME_MAX_CONCURRENT", 10),
-		ShutdownTimeout: time.Duration(envInt("BARRAHOME_SHUTDOWN_TIMEOUT_SEC", 30)) * time.Second,
+		MaxTurns:      envInt("BARRAHOME_MAX_TURNS", 20),
+		MaxTokens:     envInt("BARRAHOME_MAX_TOKENS", 1024),
+		MaxToolRounds: envInt("BARRAHOME_MAX_TOOL_ROUNDS", 3),
+		SessionTTL:    time.Duration(envInt("BARRAHOME_SESSION_TTL_MIN", 30)) * time.Minute,
+		PerIPPerHour:  envInt("BARRAHOME_PER_IP_PER_HOUR", 20),
+		MaxConcurrent: envInt("BARRAHOME_MAX_CONCURRENT", 10),
+		// 1M tokens is roughly 300 turns at the ~3K tokens a turn measured
+		// with kimi-k3.2-flash, far above this site's traffic.
+		DailyTokenBudget: envInt("BARRAHOME_DAILY_TOKEN_BUDGET", 1000000),
+		ShutdownTimeout:  time.Duration(envInt("BARRAHOME_SHUTDOWN_TIMEOUT_SEC", 30)) * time.Second,
 	}
 
 	if cfg.MoonshotAPIKey == "" {

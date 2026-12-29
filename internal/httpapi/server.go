@@ -28,6 +28,9 @@ type Deps struct {
 	Model    agentloop.Streamer
 	Sessions *session.Store
 	Limiter  *limits.Limiter
+	// Budget caps the day's upstream tokens across all visitors. Nil means
+	// no cap, which only tests should use.
+	Budget *limits.DailyBudget
 	// Usage accumulates token counts for /healthz. NewServer creates one if
 	// left nil.
 	Usage *UsageTotals
@@ -119,7 +122,11 @@ func NewServer(d Deps) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		body, err := json.Marshal(map[string]any{"ok": true, "usage": d.Usage.snapshot()})
+		out := map[string]any{"ok": true, "usage": d.Usage.snapshot()}
+		if d.Budget != nil {
+			out["budget"] = d.Budget.Snapshot(time.Now())
+		}
+		body, err := json.Marshal(out)
 		if err != nil {
 			http.Error(w, "internal error", http.StatusInternalServerError)
 			return
@@ -157,6 +164,14 @@ func (d Deps) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
+	// Before the per-IP quota, so a refused turn does not also spend one of
+	// the visitor's hourly requests.
+	if d.Budget != nil {
+		if err := d.Budget.Check(now); err != nil {
+			http.Error(w, "the terminal has reached today's usage limit, please come back tomorrow", http.StatusServiceUnavailable)
+			return
+		}
+	}
 	release, err := d.Limiter.Acquire(clientIP(r), now)
 	if err != nil {
 		switch {
@@ -225,6 +240,9 @@ func (d Deps) handleStream(w http.ResponseWriter, r *http.Request) {
 			log.Printf("turn usage: prompt=%d (cached=%d uncached=%d) completion=%d total=%d",
 				u.PromptTokens, u.CachedTokens, u.PromptTokens-u.CachedTokens, u.CompletionTokens, u.TotalTokens)
 			d.Usage.Add(u)
+			if d.Budget != nil {
+				d.Budget.Add(time.Now(), int64(u.TotalTokens))
+			}
 		},
 	}, sess.Messages, req.Message, func(e agentloop.Event) error {
 		return send(string(e.Kind), map[string]string{"text": e.Text})

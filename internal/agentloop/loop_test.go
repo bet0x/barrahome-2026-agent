@@ -436,31 +436,38 @@ func TestToolSchemasCoverAllThreeTools(t *testing.T) {
 	}
 }
 
-func TestRunTellsModelWhichPageIsOpen(t *testing.T) {
+func TestRunStampsMessageWithOpenPage(t *testing.T) {
 	model := &fakeModel{turns: []*moonshot.Message{{Role: "assistant", Content: "ok", FinishReason: "stop"}}}
-	deps := Deps{Model: model, Tools: &fakeTools{}, MaxToolRounds: 3, Page: "2026/12/27/same-model.md"}
-	if _, err := Run(context.Background(), deps, nil, "what is this post about?", func(Event) error { return nil }); err != nil {
+	deps := Deps{Model: model, Tools: &fakeTools{}, MaxToolRounds: 3, Page: "2026/11/19/sir-evals-a-lot.md"}
+	history := []moonshot.Message{
+		{Role: "user", Content: "[page: 2026/12/27/same-model.md]\nwhat is this post about?"},
+		{Role: "assistant", Content: "It is about the same-model check."},
+	}
+	got, err := Run(context.Background(), deps, history, "whats this page about", func(Event) error { return nil })
+	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	system := model.seen[0][0]
-	if system.Role != "system" {
-		t.Fatalf("first message role = %q, want system", system.Role)
+	sent := model.seen[0]
+	if sent[0].Content != SystemPrompt {
+		t.Errorf("the system prompt must not vary per page, so the prefix cache keeps working")
 	}
-	if !strings.Contains(system.Content, `"2026/12/27/same-model.md"`) {
-		t.Errorf("system prompt should name the open page, got %q", system.Content)
+	last := sent[len(sent)-1]
+	if last.Role != "user" || last.Content != "[page: 2026/11/19/sir-evals-a-lot.md]\nwhats this page about" {
+		t.Errorf("last message = %+v, want the new message stamped with the current page", last)
 	}
-	if !strings.HasPrefix(system.Content, SystemPrompt) {
-		t.Errorf("the page line must come after the shared prompt so the prefix cache still applies")
+	if got[0].Content != history[0].Content {
+		t.Errorf("earlier turns must keep their own page stamp, got %q", got[0].Content)
 	}
 }
 
-func TestRunOmitsPageLineWhenUnknown(t *testing.T) {
+func TestRunLeavesMessageAloneWithoutPage(t *testing.T) {
 	model := &fakeModel{turns: []*moonshot.Message{{Role: "assistant", Content: "ok", FinishReason: "stop"}}}
 	deps := Deps{Model: model, Tools: &fakeTools{}, MaxToolRounds: 3}
 	if _, err := Run(context.Background(), deps, nil, "hi", func(Event) error { return nil }); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if strings.Contains(model.seen[0][0].Content, "The visitor is reading") {
-		t.Errorf("no page was given, so the prompt must not claim one")
+	sent := model.seen[0]
+	if got := sent[len(sent)-1].Content; got != "hi" {
+		t.Errorf("message = %q, want it unchanged when no page is known", got)
 	}
 }

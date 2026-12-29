@@ -435,3 +435,32 @@ func TestToolSchemasCoverAllThreeTools(t *testing.T) {
 		}
 	}
 }
+
+func TestRunTellsModelWhichPageIsOpen(t *testing.T) {
+	model := &fakeModel{turns: []*moonshot.Message{{Role: "assistant", Content: "ok", FinishReason: "stop"}}}
+	deps := Deps{Model: model, Tools: &fakeTools{}, MaxToolRounds: 3, Page: "2026/12/27/same-model.md"}
+	if _, err := Run(context.Background(), deps, nil, "what is this post about?", func(Event) error { return nil }); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	system := model.seen[0][0]
+	if system.Role != "system" {
+		t.Fatalf("first message role = %q, want system", system.Role)
+	}
+	if !strings.Contains(system.Content, `"2026/12/27/same-model.md"`) {
+		t.Errorf("system prompt should name the open page, got %q", system.Content)
+	}
+	if !strings.HasPrefix(system.Content, SystemPrompt) {
+		t.Errorf("the page line must come after the shared prompt so the prefix cache still applies")
+	}
+}
+
+func TestRunOmitsPageLineWhenUnknown(t *testing.T) {
+	model := &fakeModel{turns: []*moonshot.Message{{Role: "assistant", Content: "ok", FinishReason: "stop"}}}
+	deps := Deps{Model: model, Tools: &fakeTools{}, MaxToolRounds: 3}
+	if _, err := Run(context.Background(), deps, nil, "hi", func(Event) error { return nil }); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if strings.Contains(model.seen[0][0].Content, "The visitor is reading") {
+		t.Errorf("no page was given, so the prompt must not claim one")
+	}
+}

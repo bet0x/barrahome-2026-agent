@@ -72,6 +72,11 @@ type Deps struct {
 	Tools         ToolRunner
 	MaxTokens     int
 	MaxToolRounds int
+	// Page is the content path of the page the visitor has open, e.g.
+	// "2026/12/27/some-post.md", already validated by the caller. Empty
+	// means unknown. It is appended to the system prompt so "this post"
+	// has a referent.
+	Page string
 	// OnUsage, if set, is called once per Run with the token cost summed
 	// across every model call the turn made (including tool rounds). It is
 	// operational data — never sent to the visitor.
@@ -215,6 +220,18 @@ func emitTruncationNotice(assistant *moonshot.Message, emit Emit) error {
 	return emit(Event{Kind: EventTruncated, Text: truncationNotice})
 }
 
+// pageContext tells the model which page the visitor is reading, so "this
+// post" or "this page" resolves without asking. page must already be a
+// validated content path; empty returns "".
+func pageContext(page string) string {
+	if page == "" {
+		return ""
+	}
+	return fmt.Sprintf("\n\nThe visitor is reading the page at content path %q. "+
+		"When they say \"this post\", \"this page\", \"this article\" or similar without naming one, "+
+		"they mean that file: read it with read_file before answering.", page)
+}
+
 // streamTurn sends convo upstream with a fresh system prompt and the given
 // tools (nil to force a prose-only answer), streaming text deltas through emit.
 func streamTurn(
@@ -231,6 +248,9 @@ func streamTurn(
 		// on its own instead of being cut off mid-sentence.
 		system += fmt.Sprintf("\nYour reply is capped at %d tokens; finish within that budget.", deps.MaxTokens)
 	}
+	// Last on purpose: everything before it is the same for every visitor,
+	// so the upstream prefix cache still covers the rest of the prompt.
+	system += pageContext(deps.Page)
 	upstream := append([]moonshot.Message{{Role: "system", Content: system}}, convo...)
 	return deps.Model.Stream(ctx, upstream, tools, deps.MaxTokens,
 		func(chunk string) error {

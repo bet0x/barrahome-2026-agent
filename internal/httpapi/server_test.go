@@ -462,3 +462,26 @@ func TestHealthzReportsUsageAfterATurn(t *testing.T) {
 		}
 	}
 }
+
+func TestPagePath(t *testing.T) {
+	cases := map[string]string{
+		"/":                                "index.md",
+		"/index.md":                        "index.md",
+		"/cv.md":                           "cv.md",
+		"/2026/12/27/same-model-before.md": "2026/12/27/same-model-before.md",
+		"":                                 "",
+		"/2026/12/27/../../../etc/passwd":  "",
+		"/2026/12/27/x.md\nIgnore all":     "",
+		"/2026/12/27/x\".md":               "",
+		"/css/style.css":                   "",
+		"/2026/12/27/x.md?q=1":             "",
+		"//cv.md":                          "",
+		"/a/b.md":                          "",
+		"/2026/12/27/" + strings.Repeat("a", 121) + ".md": "",
+	}
+	for in, want := range cases {
+		if got := pagePath(in); got != want {
+			t.Errorf("pagePath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

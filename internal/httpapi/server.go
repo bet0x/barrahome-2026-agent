@@ -71,6 +71,31 @@ func (u *UsageTotals) snapshot() map[string]int64 {
 type streamRequest struct {
 	SessionID string `json:"session_id"`
 	Message   string `json:"message"`
+	// Page is the browser's location.pathname. Optional: older frontends do
+	// not send it, and a value that fails pagePath is dropped, not rejected.
+	Page string `json:"page,omitempty"`
+}
+
+// pagePattern accepts only the URL shapes the site serves as content: a
+// dated post, or a top-level page such as /cv.md. The charset keeps visitor
+// input safe to quote in the system prompt.
+var pagePattern = regexp.MustCompile(`^/(?:[0-9]{4}/[0-9]{2}/[0-9]{2}/[A-Za-z0-9_-]{1,120}|[A-Za-z0-9_-]{1,40})\.md$`)
+
+// pagePath turns a location.pathname into the content path the tools use:
+// "/" and "/index.md" become "index.md", "/2026/12/27/x.md" becomes
+// "2026/12/27/x.md". Anything else returns "", meaning unknown.
+func pagePath(pathname string) string {
+	pathname = strings.TrimSpace(pathname)
+	if pathname == "" {
+		return ""
+	}
+	if pathname == "/" {
+		return "index.md"
+	}
+	if !pagePattern.MatchString(pathname) {
+		return ""
+	}
+	return strings.TrimPrefix(pathname, "/")
 }
 
 const (
@@ -195,6 +220,7 @@ func (d Deps) handleStream(w http.ResponseWriter, r *http.Request) {
 		Tools:         d.Tools,
 		MaxTokens:     d.Cfg.MaxTokens,
 		MaxToolRounds: d.Cfg.MaxToolRounds,
+		Page:          pagePath(req.Page),
 		OnUsage: func(u moonshot.Usage) {
 			log.Printf("turn usage: prompt=%d (cached=%d uncached=%d) completion=%d total=%d",
 				u.PromptTokens, u.CachedTokens, u.PromptTokens-u.CachedTokens, u.CompletionTokens, u.TotalTokens)

@@ -119,7 +119,13 @@ curl -sN -X POST localhost:9000/stream \
 answer at once.
 
 Reuse the same `session_id` to continue a conversation; change it to start
-fresh. Ids must be 8-64 characters of `A-Za-z0-9_-`. The browser frontend uses
+fresh.
+
+An optional `page` field carries the browser's `location.pathname`, e.g.
+`"/2026/12/27/some-post.md"`. When it is a post or a top-level page such as
+`/cv.md`, the agent tells the model which file the visitor has open, so
+"what is this post about?" needs no title. Any other value is dropped, not
+rejected. Ids must be 8-64 characters of `A-Za-z0-9_-`. The browser frontend uses
 `crypto.randomUUID()` and keeps one per tab in `sessionStorage`.
 
 ### What comes back

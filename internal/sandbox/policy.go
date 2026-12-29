@@ -47,7 +47,7 @@ type Options struct {
 // silently dropped whenever NetAllow was also set, which is exactly our
 // combination, so it documented intent and enforced nothing.
 // TestPolicyEnforcesBindAllowlist pins the behaviour down: it passes on v0.8.8
-// and fails against the pin this repo carried until the bump.
+// and later, and fails against the pin this repo carried before v0.8.8.
 func Policy(opts Options) *sandlock.Sandbox {
 	return &sandlock.Sandbox{
 		FSReadable: []string{
@@ -117,6 +117,12 @@ func RunWorker(ctx context.Context, sb *sandlock.Sandbox, killGrace time.Duratio
 	res, err := proc.Wait()
 	if err != nil {
 		return 0, fmt.Errorf("sandbox: waiting for worker: %w", err)
+	}
+	// Since sandlock v0.9.1, Wait returns when the worker exits and keeps its
+	// session open, so anything the worker left running would stay alive.
+	// Shutdown kills what is left and reaps it before the supervisor exits.
+	if _, err := proc.Shutdown(); err != nil {
+		return res.ExitCode, fmt.Errorf("sandbox: shutting down worker session: %w", err)
 	}
 	return res.ExitCode, nil
 }

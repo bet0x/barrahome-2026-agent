@@ -199,7 +199,7 @@ Everything is environment-driven. Only `MOONSHOT_API_KEY` is required.
 | `BARRAHOME_MAX_TURNS` | `20` | Per session |
 | `BARRAHOME_MAX_TOKENS` | `1024` | Per response; sent upstream as `max_completion_tokens`, not the deprecated `max_tokens` |
 | `BARRAHOME_MAX_TOOL_ROUNDS` | `3` | Bounds the agent loop; the round after this one gets a tools-less call forced to a prose answer rather than an error |
-| `BARRAHOME_DAILY_TOKEN_BUDGET` | `1000000` | Upstream tokens per UTC day, across all visitors. Once spent, `/stream` answers 503 until the next UTC day; turns already running finish. In memory, so a restart starts the day over. `/healthz` reports it under `budget` |
+| `BARRAHOME_PER_IP_DAILY_TOKEN_BUDGET` | `500000` | Upstream tokens (prompt + completion, as Moonshot reports them) one address may spend per UTC day. Once spent, that address gets 429 until the next UTC day; the turn that crosses the limit still finishes. In memory, so a restart starts the day over. `/healthz` reports the limit and how many addresses used the terminal today |
 | `BARRAHOME_SESSION_TTL_MIN` | `30` | Idle sessions are swept |
 | `BARRAHOME_PER_IP_PER_HOUR` | `20` | The main cost control |
 | `BARRAHOME_MAX_CONCURRENT` | `10` | Simultaneous upstream streams; excess is refused, never queued |

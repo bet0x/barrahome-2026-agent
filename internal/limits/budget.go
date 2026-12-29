@@ -6,62 +6,60 @@ import (
 	"time"
 )
 
-// ErrDailyBudget is returned once the day's token budget is spent.
+// ErrDailyBudget is returned once an address has spent its tokens for the day.
 var ErrDailyBudget = errors.New("daily token budget spent")
 
-// DailyBudget caps the tokens the agent may spend upstream in one UTC day,
-// across every visitor. The per-IP quota bounds one visitor; this bounds all
-// of them together, so many addresses cannot run up the bill.
-//
-// Check happens before a turn and Add after it, so turns already in flight
-// when the budget runs out still finish: the overshoot is at most the
-// concurrency cap times one turn. The count lives in memory and starts over
-// on restart, which only ever loosens the cap for the rest of that day.
-type DailyBudget struct {
+// PerIPDailyBudget caps the upstream tokens one address may spend in a UTC
+// day. It is checked before a turn and charged after it, so the turn that
+// crosses the limit still finishes; the next one is refused. The map starts
+// over each UTC day, so it needs no sweeper, and it lives in memory, so a
+// restart starts the day over.
+type PerIPDailyBudget struct {
 	mu    sync.Mutex
 	limit int64
 	day   string
-	used  int64
+	used  map[string]int64
 }
 
-// NewDailyBudget returns a budget of limit tokens per UTC day.
-func NewDailyBudget(limit int64) *DailyBudget {
-	return &DailyBudget{limit: limit}
+// NewPerIPDailyBudget returns a budget of limit tokens per address per UTC day.
+func NewPerIPDailyBudget(limit int64) *PerIPDailyBudget {
+	return &PerIPDailyBudget{limit: limit, used: make(map[string]int64)}
 }
 
-func (b *DailyBudget) roll(now time.Time) {
+func (b *PerIPDailyBudget) roll(now time.Time) {
 	if d := now.UTC().Format("2006-01-02"); d != b.day {
 		b.day = d
-		b.used = 0
+		b.used = make(map[string]int64)
 	}
 }
 
-// Check returns ErrDailyBudget when today's tokens are spent.
-func (b *DailyBudget) Check(now time.Time) error {
+// Check returns ErrDailyBudget when ip has spent today's tokens.
+func (b *PerIPDailyBudget) Check(ip string, now time.Time) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.roll(now)
-	if b.used >= b.limit {
+	if b.used[ip] >= b.limit {
 		return ErrDailyBudget
 	}
 	return nil
 }
 
-// Add records tokens spent by a finished turn.
-func (b *DailyBudget) Add(now time.Time, tokens int64) {
+// Add charges tokens to ip.
+func (b *PerIPDailyBudget) Add(ip string, now time.Time, tokens int64) {
 	if tokens <= 0 {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.roll(now)
-	b.used += tokens
+	b.used[ip] += tokens
 }
 
-// Snapshot reports today's usage for /healthz.
-func (b *DailyBudget) Snapshot(now time.Time) map[string]any {
+// Snapshot reports the day, the limit and how many addresses spent anything,
+// for /healthz. It names no address.
+func (b *PerIPDailyBudget) Snapshot(now time.Time) map[string]any {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.roll(now)
-	return map[string]any{"day": b.day, "used_tokens": b.used, "limit_tokens": b.limit}
+	return map[string]any{"day": b.day, "per_ip_limit_tokens": b.limit, "addresses_today": len(b.used)}
 }

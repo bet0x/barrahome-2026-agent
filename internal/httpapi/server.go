@@ -28,9 +28,9 @@ type Deps struct {
 	Model    agentloop.Streamer
 	Sessions *session.Store
 	Limiter  *limits.Limiter
-	// Budget caps the day's upstream tokens across all visitors. Nil means
-	// no cap, which only tests should use.
-	Budget *limits.DailyBudget
+	// IPBudget caps the upstream tokens one address may spend per UTC day.
+	// Nil means no cap, which only tests should use.
+	IPBudget *limits.PerIPDailyBudget
 	// Usage accumulates token counts for /healthz. NewServer creates one if
 	// left nil.
 	Usage *UsageTotals
@@ -123,8 +123,8 @@ func NewServer(d Deps) http.Handler {
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		out := map[string]any{"ok": true, "usage": d.Usage.snapshot()}
-		if d.Budget != nil {
-			out["budget"] = d.Budget.Snapshot(time.Now())
+		if d.IPBudget != nil {
+			out["budget"] = d.IPBudget.Snapshot(time.Now())
 		}
 		body, err := json.Marshal(out)
 		if err != nil {
@@ -164,15 +164,16 @@ func (d Deps) handleStream(w http.ResponseWriter, r *http.Request) {
 	}
 
 	now := time.Now()
-	// Before the per-IP quota, so a refused turn does not also spend one of
+	ip := clientIP(r)
+	// Before the hourly quota, so a refused turn does not also spend one of
 	// the visitor's hourly requests.
-	if d.Budget != nil {
-		if err := d.Budget.Check(now); err != nil {
-			http.Error(w, "the terminal has reached today's usage limit, please come back tomorrow", http.StatusServiceUnavailable)
+	if d.IPBudget != nil {
+		if err := d.IPBudget.Check(ip, now); err != nil {
+			http.Error(w, "you have reached today's usage limit, please come back tomorrow", http.StatusTooManyRequests)
 			return
 		}
 	}
-	release, err := d.Limiter.Acquire(clientIP(r), now)
+	release, err := d.Limiter.Acquire(ip, now)
 	if err != nil {
 		switch {
 		case errors.Is(err, limits.ErrPerIPQuota):
@@ -240,8 +241,8 @@ func (d Deps) handleStream(w http.ResponseWriter, r *http.Request) {
 			log.Printf("turn usage: prompt=%d (cached=%d uncached=%d) completion=%d total=%d",
 				u.PromptTokens, u.CachedTokens, u.PromptTokens-u.CachedTokens, u.CompletionTokens, u.TotalTokens)
 			d.Usage.Add(u)
-			if d.Budget != nil {
-				d.Budget.Add(time.Now(), int64(u.TotalTokens))
+			if d.IPBudget != nil {
+				d.IPBudget.Add(ip, time.Now(), int64(u.TotalTokens))
 			}
 		},
 	}, sess.Messages, req.Message, func(e agentloop.Event) error {
@@ -279,11 +280,13 @@ func (d Deps) originAllowed(origin string) bool {
 // clientIP is the key the per-IP quota is counted against, so a visitor must
 // not be able to choose it. X-Forwarded-For is never consulted: its left-most
 // entry is whatever the client sent, and nginx passes that through. X-Real-IP
-// is trusted only when the immediate peer is loopback, which is the only case
-// where the header can have come from our own nginx.
+// is trusted only when the immediate peer is loopback or a private address:
+// the agent is published on 127.0.0.1 only, so a private peer is a container
+// on the same Docker network, which is where the site's nginx reaches it
+// from. A visitor on the internet is never a private peer.
 func clientIP(r *http.Request) string {
 	host := remoteHost(r)
-	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsPrivate()) {
 		if real := net.ParseIP(strings.TrimSpace(r.Header.Get("X-Real-IP"))); real != nil {
 			return real.String()
 		}

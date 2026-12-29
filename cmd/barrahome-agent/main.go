@@ -158,7 +158,7 @@ func serve() error {
 			cfg.Thinking, cfg.ReasoningEffort, &http.Client{Timeout: 120 * time.Second}),
 		Sessions: sessions,
 		Limiter:  limiter,
-		Budget:   limits.NewDailyBudget(int64(cfg.DailyTokenBudget)),
+		IPBudget: limits.NewPerIPDailyBudget(int64(cfg.PerIPDailyTokenBudget)),
 	})
 
 	srv := &http.Server{

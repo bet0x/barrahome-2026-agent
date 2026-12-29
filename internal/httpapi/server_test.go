@@ -315,6 +315,19 @@ func TestClientIPIgnoresForgedHeaders(t *testing.T) {
 			want: "203.0.113.9",
 		},
 		{
+			// The production path: nginx in barrahome-web reaches the agent
+			// over the barrahome_public Docker network.
+			name:       "Docker network peer with X-Real-IP",
+			remoteAddr: "172.27.0.11:40000",
+			headers:    map[string]string{"X-Real-IP": "198.51.100.7"},
+			want:       "198.51.100.7",
+		},
+		{
+			name:       "Docker network peer without X-Real-IP",
+			remoteAddr: "172.27.0.11:40000",
+			want:       "172.27.0.11",
+		},
+		{
 			name:       "IPv6 loopback peer with X-Real-IP",
 			remoteAddr: "[::1]:54321",
 			headers:    map[string]string{"X-Real-IP": "198.51.100.7"},
@@ -486,32 +499,40 @@ func TestPagePath(t *testing.T) {
 	}
 }
 
-func TestStreamStopsWhenDailyBudgetSpent(t *testing.T) {
-	d := newTestDeps(t, 1, 10)
+func TestStreamStopsOneAddressAtItsDailyBudget(t *testing.T) {
+	d := newTestDeps(t, 100, 10)
 	d.Model = &stubModel{reply: "ok", usage: &moonshot.Usage{PromptTokens: 900, CompletionTokens: 200, TotalTokens: 1100}}
-	d.Budget = limits.NewDailyBudget(1000)
+	d.IPBudget = limits.NewPerIPDailyBudget(1000)
 	h := NewServer(d)
 
-	rec := post(t, h, "https://barrahome.org", `{"session_id":"budget-test-1","message":"hola"}`)
-	if rec.Code != http.StatusOK {
+	if rec := post(t, h, "https://barrahome.org", `{"session_id":"ipbudget-1","message":"hola"}`); rec.Code != http.StatusOK {
 		t.Fatalf("first turn: status %d, want 200", rec.Code)
 	}
-
-	// The first turn spent 1100 of 1000 tokens. The second is refused before
-	// the per-IP quota (1 per hour here) is touched: a refusal that also
-	// spent the hourly slot would answer 429 instead of 503.
-	rec = post(t, h, "https://barrahome.org", `{"session_id":"budget-test-2","message":"hola"}`)
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("spent budget: status %d, want 503", rec.Code)
+	// post() always sends from 203.0.113.9, which has now spent 1100 of 1000.
+	// The refusal comes before the hourly quota, so it is the budget's 429.
+	rec := post(t, h, "https://barrahome.org", `{"session_id":"ipbudget-2","message":"hola"}`)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("spent address: status %d, want 429", rec.Code)
 	}
+
+	// Another address is unaffected.
+	req := httptest.NewRequest(http.MethodPost, "/stream", strings.NewReader(`{"session_id":"ipbudget-3","message":"hola"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", "https://barrahome.org")
+	req.RemoteAddr = "198.51.100.7:4000"
+	other := httptest.NewRecorder()
+	h.ServeHTTP(other, req)
+	if other.Code != http.StatusOK {
+		t.Fatalf("other address: status %d, want 200", other.Code)
+	}
+
 	if !strings.Contains(rec.Body.String(), "tomorrow") {
 		t.Errorf("refusal should tell the visitor when to come back, got %q", rec.Body.String())
 	}
 
-	req := httptest.NewRequest(http.MethodGet, "/healthz", nil)
 	hz := httptest.NewRecorder()
-	h.ServeHTTP(hz, req)
-	if !strings.Contains(hz.Body.String(), `"used_tokens":1100`) || !strings.Contains(hz.Body.String(), `"limit_tokens":1000`) {
+	h.ServeHTTP(hz, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if !strings.Contains(hz.Body.String(), `"per_ip_limit_tokens":1000`) || !strings.Contains(hz.Body.String(), `"addresses_today":2`) {
 		t.Errorf("/healthz should report the budget, got %s", hz.Body.String())
 	}
 }

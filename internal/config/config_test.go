@@ -27,8 +27,8 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Model != "kimi-k2.6" {
-		t.Errorf("Model = %q, want kimi-k2.6", cfg.Model)
+	if cfg.Model != "kimi-k3.2-flash" {
+		t.Errorf("Model = %q, want kimi-k3.2-flash", cfg.Model)
 	}
 	if cfg.ListenPort != 9000 {
 		t.Errorf("ListenPort = %d, want 9000", cfg.ListenPort)
@@ -76,13 +76,56 @@ func TestLoadRejectsMissingWorkspace(t *testing.T) {
 	}
 }
 
-// TestLoadDefaultsThinkingDisabledOnK26 guards the shipped default: the
-// default model is kimi-k2.6, and thinking must default to disabled without
-// the operator having to set anything.
+// TestLoadDefaultsReasoningLowOnDefaultModel guards the shipped default: the
+// default model is kimi-k3.2-flash, which always thinks, and its reasoning
+// effort must default to low without the operator having to set anything.
+func TestLoadDefaultsReasoningLowOnDefaultModel(t *testing.T) {
+	os.Clearenv()
+	t.Setenv("MOONSHOT_API_KEY", "sk-placeholder")
+	t.Setenv("BARRAHOME_WORKSPACE", t.TempDir())
+
+	cfg, err := Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.ReasoningEffort != "low" {
+		t.Errorf("ReasoningEffort = %q, want %q", cfg.ReasoningEffort, "low")
+	}
+	if cfg.Thinking != "" {
+		t.Errorf("Thinking = %q, want empty (not applicable to k3)", cfg.Thinking)
+	}
+}
+
+// TestLoadReasoningEffortOnK3Family covers every k3 model id the API lists:
+// all of them take reasoning_effort, and none takes the k2 thinking field.
+func TestLoadReasoningEffortOnK3Family(t *testing.T) {
+	for _, model := range []string{"kimi-k3", "kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3.2-flash"} {
+		os.Clearenv()
+		t.Setenv("MOONSHOT_API_KEY", "sk-placeholder")
+		t.Setenv("BARRAHOME_WORKSPACE", t.TempDir())
+		t.Setenv("MOONSHOT_MODEL", model)
+		t.Setenv("MOONSHOT_REASONING_EFFORT", "high")
+
+		cfg, err := Load()
+		if err != nil {
+			t.Fatalf("%s: Load: %v", model, err)
+		}
+		if cfg.ReasoningEffort != "high" {
+			t.Errorf("%s: ReasoningEffort = %q, want %q", model, cfg.ReasoningEffort, "high")
+		}
+		if cfg.Thinking != "" {
+			t.Errorf("%s: Thinking = %q, want empty", model, cfg.Thinking)
+		}
+	}
+}
+
+// TestLoadDefaultsThinkingDisabledOnK26 keeps the k2 path working for an
+// operator who pins kimi-k2.6 while it is still served.
 func TestLoadDefaultsThinkingDisabledOnK26(t *testing.T) {
 	os.Clearenv()
 	t.Setenv("MOONSHOT_API_KEY", "sk-placeholder")
 	t.Setenv("BARRAHOME_WORKSPACE", t.TempDir())
+	t.Setenv("MOONSHOT_MODEL", "kimi-k2.6")
 
 	cfg, err := Load()
 	if err != nil {
@@ -100,6 +143,7 @@ func TestLoadAcceptsThinkingEnabled(t *testing.T) {
 	os.Clearenv()
 	t.Setenv("MOONSHOT_API_KEY", "sk-placeholder")
 	t.Setenv("BARRAHOME_WORKSPACE", t.TempDir())
+	t.Setenv("MOONSHOT_MODEL", "kimi-k2.6")
 	t.Setenv("MOONSHOT_THINKING", "enabled")
 
 	cfg, err := Load()

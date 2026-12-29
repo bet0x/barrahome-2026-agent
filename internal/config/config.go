@@ -22,7 +22,7 @@ type Config struct {
 	// (kimi-k2.x). Empty means the field is omitted from the request.
 	Thinking string
 	// ReasoningEffort is "low", "high" or "max", sent only when Model
-	// supports it (kimi-k3). Empty means the field is omitted.
+	// supports it (kimi-k3 family). Empty means the field is omitted.
 	ReasoningEffort string
 	AllowedOrigins  []string
 	MaxTurns        int
@@ -39,9 +39,11 @@ type Config struct {
 }
 
 // thinkingModels support kimi-k2.6's "thinking": {"type": ...} field.
-// reasoningEffortModel supports kimi-k3's "reasoning_effort" enum. The two
-// parameters are mutually exclusive across Moonshot's model lineup, so
-// sending the wrong one for the configured model would 400 on every request.
+// The kimi-k3 family (kimi-k3, kimi-k3.1-pro, kimi-k3.2-flash and their
+// -highspeed variants) always thinks and takes a "reasoning_effort" enum
+// instead. The two parameters are mutually exclusive across Moonshot's model
+// lineup, so sending the wrong one for the configured model would 400 on
+// every request.
 func modelSupportsThinking(model string) bool {
 	switch model {
 	case "kimi-k2.6", "kimi-k2.5", "kimi-k2.7-code":
@@ -51,7 +53,7 @@ func modelSupportsThinking(model string) bool {
 }
 
 func modelSupportsReasoningEffort(model string) bool {
-	return model == "kimi-k3"
+	return model == "kimi-k3" || strings.HasPrefix(model, "kimi-k3.")
 }
 
 // Load builds a Config, applying defaults and validating what must be present.
@@ -61,7 +63,7 @@ func Load() (*Config, error) {
 		ListenPort:      envInt("BARRAHOME_PORT", 9000),
 		MoonshotAPIKey:  os.Getenv("MOONSHOT_API_KEY"),
 		MoonshotBaseURL: env("MOONSHOT_BASE_URL", "https://api.moonshot.ai/v1"),
-		Model:           env("MOONSHOT_MODEL", "kimi-k2.6"),
+		Model:           env("MOONSHOT_MODEL", "kimi-k3.2-flash"),
 		AllowedOrigins: strings.Split(env("BARRAHOME_ALLOWED_ORIGINS",
 			"https://barrahome.org,https://www.barrahome.org"), ","),
 		MaxTurns:        envInt("BARRAHOME_MAX_TURNS", 20),
@@ -102,6 +104,11 @@ func Load() (*Config, error) {
 		log.Printf("config: MOONSHOT_REASONING_EFFORT=%q set but model %q does not support it; ignoring", rawReasoning, cfg.Model)
 	case rawReasoning != "":
 		cfg.ReasoningEffort = rawReasoning
+	case modelSupportsReasoningEffort(cfg.Model):
+		// k3 models cannot turn thinking off and default to "max", which
+		// spends the reply budget on reasoning. This workload summarizes
+		// posts; "low" measured 4-6 reasoning tokens per turn.
+		cfg.ReasoningEffort = "low"
 	}
 
 	info, err := os.Stat(cfg.Workspace)

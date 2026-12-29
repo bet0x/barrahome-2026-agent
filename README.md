@@ -46,7 +46,7 @@ content, and nothing else. For local development, pointing it at a checkout of
 the blog repo works fine.
 
 Get an API key from [platform.kimi.ai](https://platform.kimi.ai). The default
-model is `kimi-k2.6`, the cheapest tier that supports streaming plus tool
+model is `kimi-k3.2-flash`, the low-cost K3 model, which supports streaming plus tool
 calls.
 
 ## Two ways to run
@@ -84,7 +84,7 @@ Expect two log lines, in this order:
 
 ```
 supervising confined worker (workspace=/workspace port=9000)
-serving on 0.0.0.0:9000 (model=kimi-k2.6)
+serving on 0.0.0.0:9000 (model=kimi-k3.2-flash)
 ```
 
 If you only see the first, the sandbox refused to start and the container
@@ -184,9 +184,9 @@ Everything is environment-driven. Only `MOONSHOT_API_KEY` is required.
 |---|---|---|
 | `MOONSHOT_API_KEY` | — | Required |
 | `MOONSHOT_BASE_URL` | `https://api.moonshot.ai/v1` | |
-| `MOONSHOT_MODEL` | `kimi-k2.6` | |
+| `MOONSHOT_MODEL` | `kimi-k3.2-flash` | Moonshot retires the kimi-k2 series at the end of December 2026 |
 | `MOONSHOT_THINKING` | `disabled` on kimi-k2.x | `enabled`/`disabled`; ignored (with a startup warning) on models other than kimi-k2.x |
-| `MOONSHOT_REASONING_EFFORT` | unset | `low`/`high`/`max`; applies to kimi-k3 only, ignored (with a startup warning) otherwise |
+| `MOONSHOT_REASONING_EFFORT` | `low` on the kimi-k3 family | `low`/`high`/`max`; applies to kimi-k3, kimi-k3.1-pro, kimi-k3.2-flash and their -highspeed variants, ignored (with a startup warning) otherwise. k3 models always think and default to `max` upstream |
 | `BARRAHOME_WORKSPACE` | `/workspace` | The only readable content directory |
 | `BARRAHOME_PORT` | `9000` | |
 | `BARRAHOME_ALLOWED_ORIGINS` | `https://barrahome.org,https://www.barrahome.org` | Comma-separated, matched exactly |
